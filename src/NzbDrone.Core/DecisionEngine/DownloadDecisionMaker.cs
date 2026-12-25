@@ -499,7 +499,8 @@ namespace NzbDrone.Core.DecisionEngine
                                                                              searchedBooks,
                                                                              report.Author,
                                                                              authorCatalog,
-                                                                             catalogPreparation);
+                                                                             catalogPreparation,
+                                                                             searchCriteria.AuthorCatalog?.Any() == true);
 
             var parsedBookInfo = searchMatch?.IsMatch == true
                 ? CreateParsedBookInfoForSearchMatch(report, searchCriteria.Author, searchMatch)

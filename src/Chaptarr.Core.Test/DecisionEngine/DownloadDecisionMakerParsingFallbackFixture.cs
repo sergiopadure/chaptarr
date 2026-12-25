@@ -416,6 +416,344 @@ namespace Chaptarr.Core.Test.DecisionEngine
             }
         }
 
+        // Labels under "Captured" are exact indexer titles; all others are constructed controls.
+        // Titles for books 2-5 are real catalog titles; the bare first title is a synthetic competitor.
+        [Test]
+        public void numbered_release_matrix([Values(false, true)] bool interactive, [Values(1, 2, 3, 4, 5)] int position)
+        {
+            string Title(int number) => number == 1 ? "Obelisk: System Integration" : $"Obelisk: System Integration {number}: A LitRPG Adventure";
+            AssertNumberedReleases(interactive, "Conor Malachi", "Obelisk - System Integration",
+                new[] { 1, 2, 3, 4, 5 }.Select(number => (number, Title(number))).ToArray(), Title(position),
+                // Captured
+                ("Obelisk: System Integration: A LitRPG Adventure: Obelisk: System Integration, Book 1 - Conor Malachi [M4B]", 1, "Matching"),
+                ("Obelisk - System Integration, Book 2 - Conor Malachi [M4B]", 2, "Matching"),
+                ("Obelisk - System Integration 03 - Conor Malachi [M4B]", 3, "Matching"),
+                ("Obelisk: System Integration, Book 4 - Conor Malachi [M4B]", 4, "Matching"),
+                ("Obelisk: System Integration, Book 5 - Conor Malachi [M4B]", 5, "Matching"),
+                ("Obelisk: System Integration, Book 6 - Conor Malachi [MP3]", 6, "Matching"),
+                ("Obelisk: System Integration 6: Obelisk: System Integration, Book 6 - Conor Malachi [M4B]", 6, "Matching"),
+                // Constructed: omitted subtitle without the zero, then the zero with the full subtitle
+                ("Obelisk: System Integration 3 - Conor Malachi [M4B]", 3, "Matching"),
+                ("Obelisk - System Integration 03: A LitRPG Adventure - Conor Malachi [M4B]", 3, "Matching"),
+                // Constructed: wrong author and packs
+                ("Obelisk - System Integration, Book 2 - Sample Writer [M4B]", 0, "Matching"),
+                ("Obelisk - System Integration 03 - Sample Writer [M4B]", 0, "Matching"),
+                ("Obelisk: System Integration, Books 2-4 - Conor Malachi [M4B]", 0, "Pack"),
+                ("Obelisk: System Integration, Book 2 & 3 - Conor Malachi [M4B]", 0, "Pack"));
+        }
+
+        // Only the title of book 5 is a real catalog title; books 1 and 6 are synthetic competitors.
+        [Test]
+        public void numbered_release_matrix_for_magus_reborn([Values(false, true)] bool interactive, [Values(1, 5, 6)] int position)
+        {
+            string Title(int number) => number == 1 ? "Magus Reborn" : $"Magus Reborn {number}: A Progression Fantasy Adventure";
+            AssertNumberedReleases(interactive, "Extra26", "Magus Reborn",
+                new[] { 1, 5, 6 }.Select(number => (number, Title(number))).ToArray(), Title(position),
+                // Captured
+                ("Magus Reborn Book 5 - Extra26, T C Liyanage [M4B] [64 Kbps]", 5, "Matching"),
+                // Constructed: the same credit without the marker, to separate a credit failure from a title failure
+                ("Magus Reborn 5 - Extra26, T C Liyanage [M4B] [64 Kbps]", 5, "Matching"),
+                ("Magus Reborn Book 4 - Extra26, T C Liyanage [M4B] [64 Kbps]", 4, "Matching"),
+                ("Magus Reborn Book 5 - Sample Writer [M4B] [64 Kbps]", 0, "Matching"),
+                ("Magus Reborn Books 4-5 - Extra26, T C Liyanage [M4B] [64 Kbps]", 0, "Pack"));
+        }
+
+        // Only the title of book 7 is a real catalog title; books 1 and 8 are synthetic competitors.
+        [Test]
+        public void numbered_release_matrix_for_wish_upon_the_stars([Values(false, true)] bool interactive, [Values(1, 7, 8)] int position)
+        {
+            string Title(int number) => number == 1 ? "Wish Upon the Stars" : $"Wish Upon the Stars {number}";
+            AssertNumberedReleases(interactive, "Malcolm Tent", "Wish Upon the Stars",
+                new[] { 1, 7, 8 }.Select(number => (number, Title(number))).ToArray(), Title(position),
+                // Captured
+                ("Volume 7 of Wish Upon the Stars - Malcolm Tent [M4B] [128 Kbps]", 7, "Matching"),
+                // Constructed: the exact catalog title, then controls
+                ("Wish Upon the Stars 7 - Malcolm Tent [M4B] [128 Kbps]", 7, "Matching"),
+                ("Volume 6 of Wish Upon the Stars - Malcolm Tent [M4B] [128 Kbps]", 6, "Matching"),
+                ("Volume 7 of Wish Upon the Stars - Sample Writer [M4B] [128 Kbps]", 0, "Matching"),
+                ("Volumes 6-7 of Wish Upon the Stars - Malcolm Tent [M4B] [128 Kbps]", 0, "Pack"));
+        }
+
+        // Synthetic rivals: one shares the numbered stem, one shares only the series position. No label identifies these targets.
+        [TestCase(false, "Obelisk: System Integration 2: A LitRPG Adventure", "Obelisk: System Integration 2: A Distinct Side Story")]
+        [TestCase(true, "Obelisk: System Integration 2: A LitRPG Adventure", "Obelisk: System Integration 2: A Distinct Side Story")]
+        [TestCase(false, "Obelisk: System Integration 2: A Distinct Side Story", "Obelisk: System Integration 2: A LitRPG Adventure")]
+        [TestCase(true, "Obelisk: System Integration 2: A Distinct Side Story", "Obelisk: System Integration 2: A LitRPG Adventure")]
+        [TestCase(false, "The Quiet Relay", "Obelisk: System Integration 2: A LitRPG Adventure")]
+        [TestCase(true, "The Quiet Relay", "Obelisk: System Integration 2: A LitRPG Adventure")]
+        public void numbered_release_matrix_for_same_position_works(bool interactive, string targetTitle, string rivalTitle)
+        {
+            AssertNumberedReleases(interactive, "Conor Malachi", "Obelisk - System Integration",
+                new[] { (2, targetTitle), (2, rivalTitle) }, targetTitle,
+                ("Obelisk - System Integration, Book 2 - Conor Malachi [M4B]", 0, "Matching"),
+                ("Obelisk: System Integration 2 - Conor Malachi [M4B]", 0, "Matching"));
+        }
+
+        // Each case changes one piece of evidence around an otherwise accepted label. Catalog order must never decide the result.
+        [Test]
+        public void numbered_labels_should_need_complete_unambiguous_evidence([Values(false, true)] bool interactive, [Values(false, true)] bool reversed)
+        {
+            const string series = "Obelisk - System Integration";
+            const string label = "Obelisk: System Integration, Book 5 - Conor Malachi [M4B]";
+            var profile = new QualityProfile
+            {
+                Id = 1, ProfileType = ProfileType.Audiobook, Cutoff = Quality.M4B.Id,
+                Items = new List<QualityProfileQualityItem> { new() { Quality = Quality.M4B, Allowed = true } }
+            };
+            var author = new Author { Id = 1, Name = "Conor Malachi", AudiobookMonitored = true, AudiobookQualityProfileId = 1, AudiobookQualityProfile = profile };
+            Book MakeBook(int id, string title, params (string Series, string Position)[] links) => new()
+            {
+                Id = id, AuthorId = 1, Author = author, HardcoverBookId = $"hc:{9000 + id}", Title = title,
+                MediaType = BookMediaType.Audiobook, AudiobookMonitored = true, AnyEditionOk = true,
+                SeriesLinks = links.Select((link, index) => new SeriesBookLink
+                {
+                    BookId = id, Position = link.Position,
+                    Series = new Series { Title = link.Series, GoodreadsSeriesId = $"gr:{9000 + index}", MediaType = BookMediaType.Audiobook }
+                }).ToList(),
+                Editions = new List<Edition> { new() { Id = 100 + id, BookId = id, Title = title, Monitored = true } }
+            };
+
+            DownloadDecision Decide(string title, Book target, Book rival = null, bool supplyCatalog = true, Action<ReleaseInfo> change = null)
+            {
+                var catalog = new[] { target, rival }.Where(book => book != null).ToList();
+                if (reversed)
+                {
+                    catalog.Reverse();
+                }
+
+                author.Books = catalog;
+                var release = new ReleaseInfo { Guid = title, Title = title, Indexer = "Generic", Categories = new List<int> { 3030 }, PublishDate = DateTime.UtcNow };
+                change?.Invoke(release);
+                var (maker, _) = CreateTitleDecisionMaker(author, catalog, target, BookMatchingStrictness.Balanced);
+                return maker.GetSearchDecision(new List<ReleaseInfo> { release }, new BookSearchCriteria
+                {
+                    Author = author, Books = new List<Book> { target }, AuthorCatalog = supplyCatalog ? catalog : null, InteractiveSearch = interactive
+                }).Single();
+            }
+
+            Book Fifth(params (string Series, string Position)[] links) =>
+                MakeBook(5, "Obelisk: System Integration 5: A LitRPG Adventure", links.Length == 0 ? new[] { (series, "5") } : links);
+
+            Assert.Multiple(() =>
+            {
+                void Accepts(string name, DownloadDecision decision)
+                {
+                    Assert.That(decision.Approved, Is.True, name);
+                    Assert.That(decision.RemoteBook.SearchCriteriaMatch.IsMatch, Is.True, name);
+                }
+
+                void Rejects(string name, DownloadDecision decision)
+                {
+                    Assert.That(decision.Rejections.Select(rejection => rejection.Category), Is.EqualTo(new[] { "Matching" }), name);
+                    Assert.That(decision.RemoteBook.SearchCriteriaMatch?.IsMatch, Is.Not.True, name);
+                }
+
+                Accepts("linked", Decide(label, Fifth()));
+                Accepts("other series", Decide(label, Fifth((series, "5"), ("Another Shelf", "2"))));
+                Accepts("different title at the same position", Decide(label, Fifth(), MakeBook(6, "The Quiet Relay", (series, "5"))));
+                Rejects("structured book without an agreeing label", Decide("Any Label - Conor Malachi [M4B]", Fifth(), change: release => release.Book = "Obelisk: System Integration, Book 5"));
+
+                Rejects("no search catalog", Decide(label, Fifth(), supplyCatalog: false));
+                Rejects("no link", Decide(label, MakeBook(5, "Obelisk: System Integration 5: A LitRPG Adventure")));
+                Rejects("position alone", Decide(label, MakeBook(5, "The Quiet Relay", (series, "5"))));
+                foreach (var position in new[] { "4", "4-5", "5, 6", "", null })
+                {
+                    Rejects($"link position '{position}'", Decide(label, Fifth((series, position))));
+                }
+
+                Rejects("conflicting links", Decide(label, Fifth((series, "5"), (series, "6"))));
+                var summary = Fifth();
+                summary.SeriesName = series;
+                summary.SeriesPosition = "6";
+                Rejects("conflicting summary", Decide(label, summary));
+
+                // Neither the same full title nor the same shortened title may be settled by order.
+                Rejects("same title", Decide(label, Fifth(), MakeBook(6, "Obelisk: System Integration 5: A LitRPG Adventure", (series, "5"))));
+                Rejects("same shortened title", Decide(label, Fifth(), MakeBook(6, "Obelisk: System Integration 5: A Distinct Side Story")));
+                Rejects("title is the label", Decide(label, Fifth(), MakeBook(6, "Obelisk: System Integration, Book 5")));
+
+                Rejects("structured book", Decide(label, Fifth(), change: release => release.Book = "Obelisk: System Integration, Book 4"));
+                Rejects("label with another number", Decide("Obelisk: System Integration, Book 4 - Conor Malachi [M4B]", Fifth(), change: release => release.Book = "Obelisk: System Integration, Book 5"));
+                Rejects("structured author", Decide(label, Fifth(), change: release => release.Author = "Sample Writer"));
+                Rejects("structured position", Decide(label, Fifth(), change: release =>
+                    release.SeriesInfo.Add(new ReleaseSeriesInfo { Name = series, Position = "4" })));
+
+                foreach (var title in new[]
+                {
+                    "Obelisk: System Integration, Book 5 [M4B]",
+                    "New Obelisk: System Integration, Book 5 - Conor Malachi [M4B]",
+                    "Obelisk: System Integration, Book 5 Epilogue - Conor Malachi [M4B]",
+                    "Obelisk: System Integration, Book 5 - Conor Malachi Epilogue [M4B]",
+                    "Obelisk: System Integration, Book 5 Book 6 - Conor Malachi [M4B]",
+                    "Obelisk: System Integration, Book 5.5 - Conor Malachi [M4B]",
+                    "Obelisk: System Integration, Book 5 - Conor Malachi, Book 6 [M4B]",
+                    "Obelisk: System Integration, Book 5 - Conor Malachi [Book 6] [M4B]",
+                    "Obelisk: System Integration, Book 5 - Conor Malachi [M4B] [Book 6 64 Kbps]",
+                    "Volume 5 of Obelisk: System Integration, Book 5 - Conor Malachi [M4B]",
+                    "Volume 5 of Obelisk: System Integration, Book 6 - Conor Malachi [M4B]"
+                })
+                {
+                    Rejects(title, Decide(title, Fifth()));
+                }
+
+                // A leading volume contradicts the bare series title only when every paired position is another number.
+                const string volume = "Volume 6 of Obelisk: System Integration - Conor Malachi [M4B]";
+                Rejects("another volume", Decide(volume, MakeBook(1, "Obelisk: System Integration", (series, "1"))));
+                Rejects("another volume, shortened title", Decide(volume, MakeBook(1, "Obelisk: System Integration: A LitRPG Adventure", (series, "1"))));
+                Accepts("same volume", Decide(volume, MakeBook(1, "Obelisk: System Integration", (series, "6"))));
+                Accepts("volume within a range", Decide(volume, MakeBook(1, "Obelisk: System Integration", (series, "1-6"))));
+                Accepts("volume without a link", Decide(volume, MakeBook(1, "Obelisk: System Integration")));
+
+                Rejects("another work in the credit", Decide("Obelisk: System Integration, Book 5 - Conor Malachi, The Quiet Relay [M4B]",
+                    Fifth(), MakeBook(6, "The Quiet Relay")));
+
+                // Without a prepared match the title specification scores the label itself and must reach the same result.
+                var fifth = Fifth();
+                Decision Specify(List<Book> catalog) => new ReleaseTitleMatchSpecification(LogManager.GetCurrentClassLogger()).IsSatisfiedBy(
+                    new RemoteBook { Author = author, Books = new List<Book> { fifth }, Release = new ReleaseInfo { Title = label } },
+                    new BookSearchCriteria { Author = author, Books = new List<Book> { fifth }, AuthorCatalog = catalog });
+                Assert.That(Specify(new List<Book> { fifth }).Accepted, Is.True, "specification with a catalog");
+                Assert.That(Specify(null).Accepted, Is.False, "specification without a catalog");
+
+                // RSS keeps its existing results, including the wrong first book.
+                List<DownloadDecision> Rss(string title, Book book)
+                {
+                    var (maker, _) = CreateTitleDecisionMaker(author, new List<Book> { book }, book, BookMatchingStrictness.Balanced);
+                    return maker.GetRssDecision(new List<ReleaseInfo> { new() { Guid = title, Title = title, Indexer = "Generic", Categories = new List<int> { 3030 }, PublishDate = DateTime.UtcNow } });
+                }
+
+                Assert.That(Rss(label, Fifth()), Is.Empty, "RSS label");
+                Assert.That(Rss(volume, MakeBook(1, "Obelisk: System Integration", (series, "1"))).Single().Approved, Is.True, "RSS volume");
+            });
+        }
+
+        // Indexers supply the structured fields, so they must not hide a contradiction in the raw label or in a second known series.
+        [TestCase("structured book hides raw Book 6", "Obelisk: System Integration, Book 5 - Conor Malachi, Book 6 [M4B]", "Obelisk: System Integration, Book 5", null, null, false)]
+        [TestCase("structured book and author hide raw Book 6", "Obelisk: System Integration, Book 5 - Conor Malachi, Book 6 [M4B]", "Obelisk: System Integration, Book 5", "Conor Malachi", null, false)]
+        [TestCase("raw pack after the author", "Obelisk: System Integration, Book 5 - Conor Malachi, Duology Pack [M4B]", null, null, null, false)]
+        [TestCase("raw tome after the author", "Obelisk: System Integration, Book 5 - Conor Malachi, Tome VI [M4B]", null, null, null, false)]
+        [TestCase("second linked series contradicts", "Obelisk: System Integration, Book 5 - Conor Malachi [M4B]", null, null, "9", false)]
+        [TestCase("second linked series agrees", "Obelisk: System Integration, Book 5 - Conor Malachi [M4B]", null, null, "2", true)]
+        [TestCase("structured book and second linked series agree", "Obelisk: System Integration, Book 5 - Conor Malachi [M4B]", "Obelisk: System Integration, Book 5", null, "2", true)]
+        public void numbered_label_evidence_probe(string probe, string title, string structuredBook, string structuredAuthor, string shelfPosition, bool approved)
+        {
+            const string series = "Obelisk - System Integration";
+            const string shelf = "Another Shelf";
+            var profile = new QualityProfile
+            {
+                Id = 1, ProfileType = ProfileType.Audiobook, Cutoff = Quality.M4B.Id,
+                Items = new List<QualityProfileQualityItem> { new() { Quality = Quality.M4B, Allowed = true } }
+            };
+            var author = new Author { Id = 1, Name = "Conor Malachi", AudiobookMonitored = true, AudiobookQualityProfileId = 1, AudiobookQualityProfile = profile };
+            var target = new Book
+            {
+                Id = 5, AuthorId = 1, Author = author, HardcoverBookId = "hc:9005", Title = "Obelisk: System Integration 5: A LitRPG Adventure",
+                MediaType = BookMediaType.Audiobook, AudiobookMonitored = true, AnyEditionOk = true,
+                SeriesLinks = new List<SeriesBookLink>
+                {
+                    new() { BookId = 5, Position = "5", Series = new Series { Title = series, GoodreadsSeriesId = "gr:9000", MediaType = BookMediaType.Audiobook } },
+                    new() { BookId = 5, Position = "2", Series = new Series { Title = shelf, GoodreadsSeriesId = "gr:9001", MediaType = BookMediaType.Audiobook } }
+                },
+                Editions = new List<Edition> { new() { Id = 105, BookId = 5, Title = "Obelisk: System Integration 5: A LitRPG Adventure", Monitored = true } }
+            };
+            var catalog = new List<Book> { target };
+            author.Books = catalog;
+
+            Assert.Multiple(() =>
+            {
+                foreach (var interactive in new[] { false, true })
+                {
+                    var release = new ReleaseInfo
+                    {
+                        Guid = probe, Title = title, Book = structuredBook, Author = structuredAuthor, Indexer = "Generic",
+                        Categories = new List<int> { 3030 }, PublishDate = DateTime.UtcNow
+                    };
+                    if (shelfPosition != null)
+                    {
+                        release.SeriesInfo.Add(new ReleaseSeriesInfo { Name = series, Position = "5" });
+                        release.SeriesInfo.Add(new ReleaseSeriesInfo { Name = shelf, Position = shelfPosition });
+                    }
+
+                    var (maker, _) = CreateTitleDecisionMaker(author, catalog, target, BookMatchingStrictness.Balanced);
+                    var decision = maker.GetSearchDecision(new List<ReleaseInfo> { release }, new BookSearchCriteria
+                    {
+                        Author = author, Books = new List<Book> { target }, AuthorCatalog = catalog, InteractiveSearch = interactive
+                    }).Single();
+                    var isMatch = decision.RemoteBook.SearchCriteriaMatch?.IsMatch == true;
+                    var message = $"probe={probe}, interactive={interactive}, expected={(approved ? "approved" : "Matching")}, approved={decision.Approved}, isMatch={isMatch}, rejections={string.Join("; ", decision.Rejections.Select(rejection => $"{rejection.Category}/{rejection.Reason}"))}";
+
+                    // Record passing results too. Only a Matching rejection counts, not a quality or monitoring veto.
+                    TestContext.WriteLine(message);
+                    Assert.That(decision.Approved, Is.EqualTo(approved), message);
+                    Assert.That(isMatch, Is.EqualTo(approved), message);
+                    Assert.That(decision.Rejections.Select(rejection => rejection.Category),
+                        Is.EqualTo(approved ? Array.Empty<string>() : new[] { "Matching" }), message);
+                }
+            });
+        }
+
+        // A case is approved only for the target at its Book position; every other target must reject it by RejectedBy. Book 0 fits no target.
+        private static void AssertNumberedReleases(bool interactive, string authorName, string seriesName, (int Position, string Title)[] works,
+            string targetTitle, params (string Title, int Book, string RejectedBy)[] cases)
+        {
+            var profile = new QualityProfile
+            {
+                Id = 1, ProfileType = ProfileType.Audiobook, Cutoff = Quality.M4B.Id,
+                Items = new List<QualityProfileQualityItem>
+                {
+                    new QualityProfileQualityItem { Quality = Quality.MP3, Allowed = true },
+                    new QualityProfileQualityItem { Quality = Quality.M4B, Allowed = true }
+                }
+            };
+            var author = new Author { Id = 1, Name = authorName, AudiobookMonitored = true, AudiobookQualityProfileId = 1, AudiobookQualityProfile = profile };
+            var catalog = works.Select((work, index) => new Book
+            {
+                Id = 101 + index, AuthorId = author.Id, Author = author, HardcoverBookId = $"hc:{9001 + index}",
+                Title = work.Title, MediaType = BookMediaType.Audiobook, AudiobookMonitored = true, AnyEditionOk = true,
+                SeriesName = seriesName, SeriesPosition = work.Position.ToString(),
+                SeriesLinks = new List<SeriesBookLink>
+                {
+                    new() { BookId = 101 + index, Position = work.Position.ToString(), Series = new Series { Title = seriesName, GoodreadsSeriesId = "gr:9000", MediaType = BookMediaType.Audiobook } }
+                },
+                Editions = new List<Edition> { new Edition { Id = 201 + index, BookId = 101 + index, Title = work.Title, Monitored = true } }
+            }).ToList();
+            var target = catalog.Single(book => book.Title == targetTitle);
+            var (maker, _) = CreateTitleDecisionMaker(author, catalog, target, BookMatchingStrictness.Balanced);
+            var reports = cases.Select((item, index) => new ReleaseInfo
+            {
+                Guid = index.ToString(), Title = item.Title, Indexer = "Generic",
+                Categories = new List<int> { 3030 }, PublishDate = DateTime.UtcNow
+            }).ToList();
+            var decisions = maker.GetSearchDecision(reports, new BookSearchCriteria
+            {
+                Author = author, Books = new List<Book> { target }, AuthorCatalog = catalog, InteractiveSearch = interactive
+            });
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(decisions.Select(item => item.RemoteBook.Release.Guid), Is.EqualTo(reports.Select(item => item.Guid)));
+                foreach (var (decision, item) in decisions.Zip(cases))
+                {
+                    var rejectedBy = item.Book.ToString() == target.SeriesPosition ? null : item.RejectedBy;
+                    var isMatch = decision.RemoteBook.SearchCriteriaMatch?.IsMatch == true;
+                    var message = $"interactive={interactive}, target={targetTitle}, release={item.Title}, expected={rejectedBy ?? "approved"}, isMatch={isMatch}, rejections={string.Join("; ", decision.Rejections.Select(rejection => $"{rejection.Category}/{rejection.Reason}"))}";
+
+                    // Passing assertions leave no trace in the TRX, so record every decision.
+                    TestContext.WriteLine(message);
+                    Assert.That(decision.Rejections.Select(rejection => rejection.Category),
+                        Is.EqualTo(rejectedBy == null ? Array.Empty<string>() : new[] { rejectedBy }), message);
+                    Assert.That(decision.RemoteBook.DownloadAllowed, Is.EqualTo(rejectedBy == null), message);
+
+                    // RemoteBook.Books falls back to the searched book on a miss, so check the match itself.
+                    // A pack label can contain a bare first title in full; there only the pack rejection is settled.
+                    if (rejectedBy != "Pack" || target.SeriesPosition != "1")
+                    {
+                        Assert.That(isMatch, Is.EqualTo(rejectedBy == null), message);
+                    }
+                }
+            });
+        }
+
         [TestCase(0, 1)]
         [TestCase(1, 1)]
         [TestCase(2, 1)]

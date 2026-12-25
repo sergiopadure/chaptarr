@@ -182,9 +182,13 @@ namespace NzbDrone.Core.Parser
             private readonly Dictionary<IReadOnlyList<string>, List<(int Start, int End)>> _spans = new();
             private readonly Dictionary<Book, IReadOnlyList<ContradictoryVariant>> _numberVariants = new(BookReferenceComparer.Instance);
             private readonly Dictionary<Book, IReadOnlyList<ContradictoryVariant>> _variants = new(BookReferenceComparer.Instance);
+            private readonly Dictionary<Book, ContradictoryVariant> _numberedLabels = new(BookReferenceComparer.Instance);
 
-            public ReleasePreparation(string title, IEnumerable<Book> catalog, CatalogPreparation preparation)
+            public ReleasePreparation(string title, IEnumerable<Book> catalog, CatalogPreparation preparation,
+                ReleaseInfo audiobookSearchRelease = null, Author searchAuthor = null)
             {
+                AudiobookSearchRelease = audiobookSearchRelease;
+                SearchAuthor = searchAuthor;
                 Title = title;
                 CleanedTitle = Parser.CleanReleaseTitleForParsing(title);
                 TokenSpans = TokenizeWithSpans(CleanedTitle);
@@ -201,6 +205,10 @@ namespace NzbDrone.Core.Parser
             public IReadOnlyList<string> Tokens { get; }
             public IReadOnlyList<Book> Catalog { get; }
             public CatalogPreparation Preparation { get; }
+
+            // Set only for a single-audiobook search with a supplied author catalog.
+            public ReleaseInfo AudiobookSearchRelease { get; }
+            public Author SearchAuthor { get; }
 
             public List<(int Start, int End)> GetSpans(IReadOnlyList<string> titleTokens)
             {
@@ -224,6 +232,22 @@ namespace NzbDrone.Core.Parser
                 return variants;
             }
 
+            public ContradictoryVariant GetNumberedLabel(Book book)
+            {
+                if (AudiobookSearchRelease == null)
+                {
+                    return null;
+                }
+
+                if (!_numberedLabels.TryGetValue(book, out var label))
+                {
+                    label = FindNumberedLabel(book, this);
+                    _numberedLabels.Add(book, label);
+                }
+
+                return label;
+            }
+
             public IReadOnlyList<ContradictoryVariant> GetVariants(Book book)
             {
                 if (!_variants.TryGetValue(book, out var variants))
@@ -231,7 +255,8 @@ namespace NzbDrone.Core.Parser
                     variants = Preparation.GetVariants(book).Where(variant => variant.Tokens.Count > 0 &&
                         (!variant.IsArticleVariant || (GetSpans(variant.Tokens).Count > 0 &&
                             !IsArticleAliasAmbiguous(book, variant, Catalog, Preparation))))
-                        .Concat(GetNumberVariants(book)).ToList();
+                        .Concat(GetNumberVariants(book))
+                        .Concat(new[] { GetNumberedLabel(book) }.Where(label => label != null)).ToList();
                     _variants.Add(book, variants);
                 }
 
@@ -262,6 +287,10 @@ namespace NzbDrone.Core.Parser
         private static readonly Regex CompactMetadataCodeRegex = new Regex(@"^[\p{L}]{1,3}\d{1,3}$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
         private static readonly Regex BareSeriesPositionRegex = new Regex(@"^\s*#?\s*(?<number>\d+(?:\.\d+)?)(?:\s*,?\s*(?:part|pt)\s+\d+\s+of\s+\d+)?\s*$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
         private static readonly Regex MarkedSeriesPositionRegex = new Regex(@"^\s*(?:book|bk|vol|volume|tome)\s+#?\s*(?<number>\d+(?:\.\d+)?)(?:\s*,?\s*(?:part|pt)\s+\d+\s+of\s+\d+)?\s*$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        // Everything after a numbered label's author: at most one co-author written as initials and a family name, then format and bitrate tags.
+        private static readonly Regex NumberedLabelTailRegex = new Regex(@"^(?<name>,\s*(?-i:(?:\p{Lu}(?:\.\s*|\s+)){2,3}\p{Lu}[\p{L}\p{M}'\u2019-]+))?(?:\s*\[(?:M4B|M4A|MP3|FLAC|[0-9]{1,4}\s*Kbps)\])*\s*$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex NumberedLabelAuthorSeparatorRegex = new Regex(@"^\s+[-\u2013\u2014]\s+$", RegexOptions.Compiled);
 
         private static readonly HashSet<string> KnownLanguageNames = CultureInfo.GetCultures(CultureTypes.NeutralCultures)
             .Select(culture => NormalizeLanguageName(culture.EnglishName))
@@ -321,9 +350,12 @@ namespace NzbDrone.Core.Parser
                                                                 IReadOnlyList<Book> searchedBooks,
                                                                 string authorHint,
                                                                 IEnumerable<Book> authorCatalog,
-                                                                CatalogPreparation preparation)
+                                                                CatalogPreparation preparation,
+                                                                bool hasSearchCatalog = false)
         {
-            return FindBestMatches(release, authorName, searchedBooks, authorHint, authorCatalog, preparation)
+            var isAudiobookSearch = hasSearchCatalog && searchedBooks.Count == 1 && searchedBooks[0]?.MediaType == BookMediaType.Audiobook &&
+                ReleasePackDetector.Detect(release, searchedBooks[0]).Verdict != ReleasePackDetectionVerdict.MultipleBooks;
+            return FindBestMatches(release, authorName, searchedBooks, authorHint, authorCatalog, preparation, isAudiobookSearch)
                 .Aggregate((TitleMatchResult)null, ChooseBetterResult);
         }
 
@@ -377,7 +409,7 @@ namespace NzbDrone.Core.Parser
                 if (preparation.GetVariants(other).Any(variant => variant.Tokens.Count > 0 &&
                                                                   release.GetSpans(variant.Tokens).Count > 0 &&
                                                                   (!variant.IsArticleVariant || !IsArticleAliasAmbiguous(other, variant, catalogBooks, preparation))) ||
-                    release.GetNumberVariants(other).Count > 0)
+                    release.GetNumberVariants(other).Count > 0 || release.GetNumberedLabel(other) != null)
                 {
                     competitors.Add(other);
                 }
@@ -435,7 +467,7 @@ namespace NzbDrone.Core.Parser
             return selectedAuthorHint;
         }
 
-        internal static List<TitleMatchResult> FindBestMatches(ReleaseInfo release, string authorName, IEnumerable<Book> candidateBooks, string authorHint, IEnumerable<Book> authorCatalogBooks, CatalogPreparation preparation)
+        internal static List<TitleMatchResult> FindBestMatches(ReleaseInfo release, string authorName, IEnumerable<Book> candidateBooks, string authorHint, IEnumerable<Book> authorCatalogBooks, CatalogPreparation preparation, bool isAudiobookSearch = false)
         {
             var candidates = (candidateBooks ?? Enumerable.Empty<Book>()).Where(book => book != null).ToList();
             if (candidates.Count == 0)
@@ -444,7 +476,8 @@ namespace NzbDrone.Core.Parser
             }
 
             var selectedAuthorHint = GetReleaseAuthorHint(release, authorName, candidates, authorHint, out _);
-            var evidence = new ReleasePreparation(GetBookTitleEvidence(release), authorCatalogBooks ?? candidates, preparation);
+            var evidence = new ReleasePreparation(GetBookTitleEvidence(release), authorCatalogBooks ?? candidates, preparation,
+                isAudiobookSearch ? release : null, isAudiobookSearch ? GetExpectedAuthor(authorName, candidates) : null);
             var matches = ScoreBooks(evidence, authorName, candidates, selectedAuthorHint).ToList();
             var targets = GetEquivalentBestMatches(matches).ToList();
             if (targets.Count == 0)
@@ -607,7 +640,14 @@ namespace NzbDrone.Core.Parser
             if (titleSpans.Count == 0 && !context.FallbackTitles.Keys.Any(candidateTitle =>
                     release.GetSpans(preparation.GetTokens(candidateTitle)).Count > 0))
             {
-                return null;
+                var numberedLabel = release.GetNumberedLabel(book);
+                if (numberedLabel == null)
+                {
+                    return null;
+                }
+
+                scoringVariants = new List<string> { numberedLabel.Title };
+                titleSpans = release.GetSpans(numberedLabel.Tokens);
             }
 
             var contradictoryVariants = BuildContradictoryVariants(book, release);
@@ -619,7 +659,7 @@ namespace NzbDrone.Core.Parser
             if (titleSpans.Count > 0)
             {
                 var explanations = GetTitleExplanations(release, titleSpans, context, contradictoryVariants);
-                var problems = GetProblems(release, titleSpans, book?.Author?.Name, context, contradictoryVariants, seriesSiblings, hasAuthorEvidence || titleSpans.Any(span => ReleaseIdentityEvidence.HasAuthorEvidence(cleanedReleaseTitle, releaseTokenSpans, authorSpans, span.Start, span.End)), explanations);
+                var problems = GetProblems(release, titleSpans, book, context, contradictoryVariants, seriesSiblings, hasAuthorEvidence || titleSpans.Any(span => ReleaseIdentityEvidence.HasAuthorEvidence(cleanedReleaseTitle, releaseTokenSpans, authorSpans, span.Start, span.End)), explanations);
                 TitleMatchResult primaryBest = null;
                 foreach (var variant in scoringVariants)
                 {
@@ -655,7 +695,7 @@ namespace NzbDrone.Core.Parser
 
                 var explanations = GetTitleExplanations(release, candidateSpans, context,
                     requiresTitleOmission ? null : contradictoryVariants);
-                var candidateProblems = GetProblems(release, candidateSpans, book?.Author?.Name, context, contradictoryVariants, seriesSiblings, hasAuthorEvidence || candidateSpans.Any(span => ReleaseIdentityEvidence.HasAuthorEvidence(cleanedReleaseTitle, releaseTokenSpans, authorSpans, span.Start, span.End)), explanations);
+                var candidateProblems = GetProblems(release, candidateSpans, book, context, contradictoryVariants, seriesSiblings, hasAuthorEvidence || candidateSpans.Any(span => ReleaseIdentityEvidence.HasAuthorEvidence(cleanedReleaseTitle, releaseTokenSpans, authorSpans, span.Start, span.End)), explanations);
                 var candidate = ScoreAgainstTitleVariant(release, hasAuthorEvidence, authorSpans, book, candidateTitle, context, candidateProblems);
                 candidate.RequiresTitleOmission = requiresTitleOmission;
                 candidate.Explanations = explanations;
@@ -711,7 +751,7 @@ namespace NzbDrone.Core.Parser
 
         private static List<TitleMatchProblem> GetProblems(ReleasePreparation release,
                                                            IReadOnlyList<(int Start, int End)> titleSpans,
-                                                           string authorName,
+                                                           Book book,
                                                            BookTitleMatchContext context,
                                                            IEnumerable<ContradictoryVariant> contradictoryVariants,
                                                            IReadOnlyList<Book> seriesSiblings,
@@ -732,7 +772,16 @@ namespace NzbDrone.Core.Parser
                 }
             }
 
-            var authorSpans = release.GetSpans(release.Preparation.GetTokens(authorName));
+            if (ContradictsLeadingVolume(book, release, titleSpans))
+            {
+                problems.Add(new TitleMatchProblem
+                {
+                    Code = TitleMatchProblemCode.SeriesPositionMismatch,
+                    Value = $"{releaseTokens[0]} {releaseTokens[1]}"
+                });
+            }
+
+            var authorSpans = release.GetSpans(release.Preparation.GetTokens(book?.Author?.Name));
             var titleIsSeries = release.Preparation.TitlesEqual(context?.PrimaryTitle, context?.SeriesName);
             foreach (var contradiction in contradictoryVariants ?? Array.Empty<ContradictoryVariant>())
             {
@@ -1290,6 +1339,172 @@ namespace NzbDrone.Core.Parser
                     };
                 }
             }
+        }
+
+        // Search labels can write a title that is itself "Series N" as "Series Book N", "Series 0N" or "Volume N of Series".
+        // The position alone never names a work: the title, its paired membership and the whole label must all agree.
+        private static ContradictoryVariant FindNumberedLabel(Book book, ReleasePreparation release)
+        {
+            var preparation = release.Preparation;
+            if (book?.MediaType != BookMediaType.Audiobook || GetSelectedEdition(book) == null)
+            {
+                return null;
+            }
+
+            IEnumerable<IReadOnlyList<string>> GetTitles(Book item)
+            {
+                var context = preparation.GetContext(item);
+                return context.PrimaryVariants.Concat(context.FallbackTitles.Keys).Select(preparation.GetTokens);
+            }
+
+            var links = BookSeries.GetLinks(book).ToList();
+            var evidence = (release.AudiobookSearchRelease.SeriesInfo ?? new List<ReleaseSeriesInfo>())
+                .Select(info => (info?.Name, info?.Position)).Append((Name: book.SeriesName, Position: book.SeriesPosition))
+                .Where(info => !string.IsNullOrWhiteSpace(info.Position)).ToList();
+
+            // Every paired series that the evidence names must agree, not only the series in the label.
+            if (evidence.Any(info => links.Where(link => !string.IsNullOrWhiteSpace(link.Position) && preparation.TitlesEqual(link.Series.Value.Title, info.Name))
+                    .Select(link => link.Position).ToList() is { Count: > 0 } known && !known.Any(position => PositionContains(position, info.Position))))
+            {
+                return null;
+            }
+
+            foreach (var seriesName in links.Select(link => link.Series.Value.Title).Distinct(StringComparer.Ordinal))
+            {
+                var series = preparation.GetTokens(seriesName);
+                if (!TryGetNumberedLabel(release.Tokens, series, out var number, out var end) || !IsCompleteNumberedLabel(release, end))
+                {
+                    continue;
+                }
+
+                // A structured book must not hide what the raw title says.
+                var rawTitle = release.AudiobookSearchRelease.Title;
+                if (release.Title != rawTitle)
+                {
+                    var raw = new ReleasePreparation(rawTitle, release.Catalog, preparation, release.AudiobookSearchRelease, release.SearchAuthor);
+                    if (!TryGetNumberedLabel(raw.Tokens, series, out var rawNumber, out var rawEnd) || rawNumber != number || !IsCompleteNumberedLabel(raw, rawEnd))
+                    {
+                        continue;
+                    }
+                }
+
+                var positions = links.Where(link => preparation.TitlesEqual(link.Series.Value.Title, seriesName)).Select(link => link.Position)
+                    .Concat(evidence.Where(info => preparation.TitlesEqual(info.Name, seriesName)).Select(info => info.Position));
+                var numberedTitle = series.Append(number.ToString(CultureInfo.InvariantCulture)).ToList();
+                if (positions.Any(position => !decimal.TryParse(position, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) || value != number) ||
+                    !GetTitles(book).Any(title => TokenizedEquals(title, numberedTitle)))
+                {
+                    continue;
+                }
+
+                // CanContradict ignores identical titles, so another work that shares this title is checked here.
+                var observed = release.Tokens.Take(end + 1).ToList();
+                if (release.Catalog.Any(other => other.MediaType == book.MediaType && !IsSearchedBook(other, new[] { book }, preparation) &&
+                        GetTitles(other).Any(title => new[] { numberedTitle, observed }.Any(alias =>
+                            FindNumberEquivalentTitleSpans(title, alias, GetSelectedEdition(other)?.Language).Any(span => span.Start == 0)))))
+                {
+                    continue;
+                }
+
+                return new ContradictoryVariant
+                {
+                    Title = release.CleanedTitle.Substring(0, release.TokenSpans[end].End),
+                    Tokens = observed,
+                    IsNumberEquivalent = true
+                };
+            }
+
+            return null;
+        }
+
+        private static bool PositionContains(string expected, string observed)
+        {
+            return TryGetCompleteSeriesPositionRanges(expected, out var known) && TryGetCompleteSeriesPositionRanges(observed, out var ranges) &&
+                   ranges.All(range => known.Any(item => range.Start >= item.Start && range.End <= item.End));
+        }
+
+        private static bool TryGetNumberedLabel(IReadOnlyList<string> tokens, IReadOnlyList<string> series, out int number, out int end)
+        {
+            string value = null;
+            end = -1;
+            if (IsLeadingVolume(tokens) && SeriesStartsAt(tokens, series, 3))
+            {
+                value = tokens[1];
+                end = series.Count + 2;
+            }
+            else if (SeriesStartsAt(tokens, series, 0) && tokens.Count > series.Count)
+            {
+                var next = tokens[series.Count];
+                if (next.Length == 2 && next[0] == '0')
+                {
+                    value = next.Substring(1);
+                    end = series.Count;
+                }
+                else if (TokensMatch(next, "book") && tokens.Count > series.Count + 1)
+                {
+                    value = tokens[series.Count + 1];
+                    end = series.Count + 1;
+                }
+            }
+
+            return int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out number) && number > 0 &&
+                   string.Equals(number.ToString(CultureInfo.InvariantCulture), value, StringComparison.Ordinal);
+        }
+
+        private static bool IsLeadingVolume(IReadOnlyList<string> tokens)
+        {
+            return tokens.Count > 3 && TokensMatch(tokens[0], "volume") && IsNumericToken(tokens[1]) &&
+                   string.Equals(tokens[2], "of", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool SeriesStartsAt(IReadOnlyList<string> tokens, IReadOnlyList<string> series, int start)
+        {
+            return TokenizedEquals(tokens.Skip(start).Take(series.Count).ToList(), series);
+        }
+
+        // Read the tail from the original label, because cleaning drops whole bitrate brackets and part counters.
+        private static bool IsCompleteNumberedLabel(ReleasePreparation release, int end)
+        {
+            var source = release.CleanedTitle;
+            var tokens = release.TokenSpans;
+            var authorEnds = ReleaseIdentityEvidence.FindAuthorNameSpans(source, tokens, release.SearchAuthor)
+                .Where(span => span.Start == end + 1 && AuthorNameMatcher.IsCoherentNameSpan(source, tokens, span, 0, end) &&
+                    NumberedLabelAuthorSeparatorRegex.IsMatch(source.Substring(tokens[end].End, tokens[span.Start].Start - tokens[end].End)))
+                .Select(span => span.End);
+            foreach (var last in authorEnds.Append(end))
+            {
+                var head = source.Substring(0, tokens[last].End);
+                if (!release.Title.StartsWith(head, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var tail = NumberedLabelTailRegex.Match(release.Title.Substring(head.Length));
+                if (tail.Success && (!tail.Groups["name"].Success ||
+                        (last > end && !Tokenize(tail.Groups["name"].Value).Any(IsMetadataToken))))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        // "Volume 6 of Series" is not a book whose only title evidence is that series name when every paired position is another number.
+        private static bool ContradictsLeadingVolume(Book book, ReleasePreparation release, IReadOnlyList<(int Start, int End)> titleSpans)
+        {
+            if (release.AudiobookSearchRelease == null || !IsLeadingVolume(release.Tokens) ||
+                !TryParseNumberToken(release.Tokens[1], out var number))
+            {
+                return false;
+            }
+
+            var positions = BookSeries.GetLinks(book)
+                .Where(link => release.Preparation.GetTokens(link.Series.Value.Title) is var series &&
+                    titleSpans.Any(span => span.Start >= 3 && span.End <= series.Count + 2) && SeriesStartsAt(release.Tokens, series, 3))
+                .Select(link => link.Position).ToList();
+            return positions.Count > 0 && positions.All(position => TryGetCompleteSeriesPositionRanges(position, out var ranges) &&
+                !ranges.Any(range => number >= range.Start && number <= range.End));
         }
 
         private static IEnumerable<string> GetFullTitleArticleVariants(Book book)

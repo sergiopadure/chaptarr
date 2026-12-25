@@ -58,7 +58,7 @@ namespace NzbDrone.Core.DecisionEngine.Specifications
             {
                 // Same entry point the decision maker uses, so a caller that does not pre-populate
                 // SearchCriteriaMatch still gets sibling competition instead of the target in isolation.
-                best = ReleaseTitleMatchScorer.FindBestMatchForSearch(subject.Release, context.AuthorName, context.Books, authorHint, context.AuthorCatalog, catalogPreparation ?? new ReleaseTitleMatchScorer.CatalogPreparation());
+                best = ReleaseTitleMatchScorer.FindBestMatchForSearch(subject.Release, context.AuthorName, context.Books, authorHint, context.AuthorCatalog, catalogPreparation ?? new ReleaseTitleMatchScorer.CatalogPreparation(), context.HasSearchCatalog);
             }
 
             if (best == null)
@@ -145,6 +145,7 @@ namespace NzbDrone.Core.DecisionEngine.Specifications
                     AuthorCatalog = searchCriteria.AuthorCatalog?.Any() == true
                         ? searchCriteria.AuthorCatalog
                         : searchCriteria.Author.Books?.Any() == true ? searchCriteria.Author.Books : books,
+                    HasSearchCatalog = searchCriteria.AuthorCatalog?.Any() == true,
                     ExistingMatch = subject.SearchCriteriaMatch
                 };
             }
@@ -188,6 +189,7 @@ namespace NzbDrone.Core.DecisionEngine.Specifications
             public string AuthorName { get; set; }
             public List<Book> Books { get; set; }
             public IEnumerable<Book> AuthorCatalog { get; set; }
+            public bool HasSearchCatalog { get; set; }
             public TitleMatchResult ExistingMatch { get; set; }
         }
     }
